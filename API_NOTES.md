@@ -238,6 +238,7 @@ All errors must be mapped into a typed Dart sealed class `ApiFailure` with statu
 | `GET` | `/api/v1/auth/session` | [CONFIRMED] | No | Current session status. Unauthenticated: `HTTP 401 AUTH_REQUIRED`. Authenticated: returns `{user: {id, username, displayName, email, avatarUrl, role, style}}`. |
 | `POST` | `/api/v1/auth/login` | [CONFIRMED] | No | Verified payload: `{"login": "<email|username>", "password": "<pwd>"}`. Success returns session JSON and emits `set-cookie: vnlf_session=...`. Invalid credentials returns `HTTP 401 INVALID_CREDENTIALS`. |
 | `POST` | `/api/v1/auth/register` | [CONFIRMED] | No | Verified payload: `{"email": "<email>", "username": "<user>", "password": "<pwd>"}`. Success returns session JSON and emits `set-cookie`. Duplicate returns `HTTP 409`. |
+| `GET` | `/api/v1/auth/providers` | [CONFIRMED - observed unauthenticated (public)] | No | `{google: bool, discord: bool, vnlf: bool}`; `vnlf: true` means sign-in goes through VNLF ID (see "VNLF ID sign-in — 2026-12-12"). Live 2026-12-12: `{"google":true,"discord":true,"vnlf":false}`. |
 | `POST` | `/api/v1/auth/refresh` | [INFERRED] | Cookie | Cookie/token rotation behavior. |
 | `POST` | `/api/v1/auth/logout` | [CONFIRMED] | Cookie | Clears server-side session and cookie. |
 | `GET` | `/api/v1/discover` | [CONFIRMED] | No | Returns `{articles: [...], users: [...], tags: [...], projects: [...], hasMore: bool}`. The website's Khám phá reads only the first three `tags` and `users` (`users[]` carries `bio` and `followedByViewer`). Its `articles` are the search projection: no `voteScore`, `viewerVote` or `commentCount` (checked live 2026-11-10), so the app draws no post cards from them. Featured projects come from `GET /api/v1/projects?sort=featured`, first three. |
@@ -868,6 +869,41 @@ like the website. The reset itself happens on the website until the app
 handles that link. Google and Discord sign-in
 (`/api/v1/auth/{google/start,discord/login}`) finish on the website's domain,
 so a native client cannot receive the session without a server change.
+
+## VNLF ID sign-in — 2026-12-12
+
+[CONFIRMED from source] (website docs 96, branch `vnlf-id-sign-in`:
+`apps/api/src/lib/vnlf-id-sign-in.ts`, `modules/auth.ts`, `modules/users.ts`,
+`modules/oauth.ts`, `lib/errors.ts`). `GET /api/v1/auth/providers` was read live
+on 2026-12-12 and already carries `vnlf` (`false`: the switch is off).
+
+With `vnlf: true`, accounts and passwords live on VNLF ID
+(`https://id.vietnamlinuxfamily.net`):
+
+- `POST /api/v1/auth/login` keeps its payload and success shape; the server asks
+  VNLF ID to check the password. New errors: `403 VNLF_EMAIL_UNCONFIRMED` (open
+  VNLF ID in a browser, sign in, confirm the email), `403 VNLF_ID_CONFLICT`,
+  `429 RATE_LIMITED` (too many wrong passwords; the same code as the server's own
+  limiter, told apart only by `message`), `503 VNLF_ID_UNAVAILABLE`
+  (`retryable: true`). `401 INVALID_CREDENTIALS`, `403 ACCOUNT_RESTRICTED` and
+  `403 ACCOUNT_PENDING_DELETION` are unchanged.
+- `POST /auth/register` answers `410 REGISTER_MOVED`; `POST /auth/forgot-password`
+  and `/auth/reset-password` `410 PASSWORD_RESET_MOVED`; `POST /auth/change-password`
+  `410 PASSWORD_CHANGE_MOVED`; `POST /me/email` `410 EMAIL_CHANGE_MOVED`. The 410
+  comes before the body is checked. Its `message` names the VNLF ID page:
+  `/register`, `/forgot`, `/account`.
+- Every error body is `{code, message, fieldErrors?, requestId, retryable?,
+  retryAfter?}` with a Vietnamese `message`.
+
+The app keeps the error `message` on `HttpFailure` (one line, at most 300
+characters) and shows it for codes it has no copy for, and for `RATE_LIMITED`.
+The sign-in page asks `/auth/providers` each time it opens (the client's
+one-minute GET cache applies); with `vnlf: true`, "Đăng ký" and "Quên mật khẩu"
+open the VNLF ID page in the system browser instead of their forms, and a 410
+from either form does the same even when the switch could not be read. A failed
+`/auth/providers` leaves the forms as before. The app has no change-password or
+change-email screens. Logins are still posted once; a `503` is shown, never
+retried.
 
 ## Notification center — 2026-11-09
 
