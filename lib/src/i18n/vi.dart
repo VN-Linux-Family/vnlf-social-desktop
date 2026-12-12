@@ -4731,6 +4731,34 @@ final class ViAppAuth {
   final vuiLongDienDay = 'Vui lòng điền đầy đủ tất cả các trường.';
   final matKhauXacNhan = 'Mật khẩu xác nhận không trùng khớp.';
   final taoTaiKhoanThanh = 'Tạo tài khoản thành công! Chào mừng {displayName}.';
+
+  // Đăng nhập qua VNLF ID (docs 96 của web). Khóa và câu chữ giống
+  // vi.api.auth.vnlf*, vi.miscViews.taoTaiKhoanVnlf... trên nhánh
+  // vnlf-id-sign-in của web, chưa vào main nên sync_vi_strings.py chưa sinh ra.
+  // Khi sync có các khóa đó, đọc từ vi.<phần của web> và xóa ở đây.
+  final vnlfCanXacNhanEmail =
+      'Tài khoản VNLF này cần xác nhận email trước. Mở {site}, đăng nhập rồi '
+      'bấm link xác nhận trong email.';
+  final vnlfIdChuaKetNoi = 'Chưa kết nối được VNLF ID. Thử lại sau ít phút.';
+  final vnlfChuaNoiDuoc =
+      'Tài khoản VNLF này chưa nối được với tài khoản cộng đồng của bạn. Gửi '
+      'góp ý để bọn mình nối giúp.';
+  final dangKyOVnlfId =
+      'Tài khoản VNLF giờ tạo ở {url}. Tạo xong quay lại đây đăng nhập.';
+  final datLaiMatKhauOVnlfId = 'Mật khẩu VNLF giờ đặt lại ở {url}.';
+  final doiMatKhauOVnlfId = 'Mật khẩu VNLF giờ đổi ở {url}.';
+  final doiEmailOVnlfId =
+      'Email giờ đổi ở {url}. Lần đăng nhập sau, email ở đây tự cập nhật theo.';
+  final taoTaiKhoanVnlf = 'Tạo tài khoản VNLF';
+  final motTaiKhoanVnlf =
+      'Một tài khoản cho vietnamlinuxfamily.net, trang ứng dụng và App Center '
+      'trên CaramOS.';
+  final moTrangTaiKhoanVnlf = 'Mở trang tài khoản VNLF';
+
+  // Riêng ứng dụng: các nút trên mở trình duyệt của máy.
+  final moTrangDatLaiMatKhau = 'Mở trang đặt lại mật khẩu';
+  final khongMoDuocTrinhDuyet =
+      'Không mở được trình duyệt. Bạn mở {url} bằng trình duyệt nhé.';
 }
 
 final class ViAppChannels {

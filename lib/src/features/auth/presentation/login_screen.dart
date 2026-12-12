@@ -11,9 +11,14 @@ import '../../../i18n/vi.dart';
 import '../../shared/presentation/feature_samples.dart';
 import '../data/password_reset_repository.dart';
 import '../domain/password_reset.dart';
+import '../domain/vnlf_id.dart';
+import 'auth_error_message.dart';
+import 'vnlf_id_providers.dart';
 
 /// The three forms of the website's sign-in page (`AuthView`). A reset link
-/// from the email opens the website, where the new password is set.
+/// from the email opens the website, where the new password is set. With
+/// VNLF ID on (website docs 96), registering and resetting a password open
+/// its pages in the browser instead of the forms; signing in keeps the form.
 enum AuthMode { login, register, forgot }
 
 final passwordResetRepositoryProvider = Provider<PasswordResetRepository>(
@@ -50,6 +55,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _sentTo;
   int _resendIn = 0;
   Timer? _resendTimer;
+
+  /// The server answered 410: its accounts moved to VNLF ID, whatever
+  /// `GET /auth/providers` said or failed to say.
+  bool _movedToVnlfId = false;
+
+  /// VNLF ID wants its email confirmed in the browser before signing in.
+  bool _confirmVnlfEmail = false;
 
   @override
   void initState() {
@@ -90,7 +102,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _mode = mode;
     _notice = null;
     _sentTo = null;
+    _confirmVnlfEmail = false;
   });
+
+  void _showError(Object error) => setState(() {
+    _notice = (error: true, text: authErrorMessage(error));
+    _confirmVnlfEmail =
+        error is HttpFailure && error.code == 'VNLF_EMAIL_UNCONFIRMED';
+    if (error is HttpFailure &&
+        (error.code == 'REGISTER_MOVED' ||
+            error.code == 'PASSWORD_RESET_MOVED')) {
+      _movedToVnlfId = true;
+    }
+  });
+
+  /// One tap opens one page; nothing is sent to the community server.
+  Future<void> _openVnlfId(VnlfIdPage page) async {
+    final uri = vnlfIdUri(page);
+    final opened = await ref.read(vnlfIdOpenerProvider)(uri);
+    if (!opened && mounted) {
+      setState(
+        () => _notice = (
+          error: true,
+          text: format(vi.app.auth.khongMoDuocTrinhDuyet, {'url': '$uri'}),
+        ),
+      );
+    }
+  }
 
   void _leave() {
     final router = GoRouter.of(context);
@@ -116,6 +154,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() {
       _submitting = true;
       _notice = null;
+      _confirmVnlfEmail = false;
     });
     try {
       final auth = ref.read(authControllerProvider.notifier);
@@ -130,9 +169,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       if (mounted) _leave();
     } on Object catch (error) {
-      if (mounted) {
-        setState(() => _notice = (error: true, text: authErrorMessage(error)));
-      }
+      if (mounted) _showError(error);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -159,9 +196,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         }
       });
     } on Object catch (error) {
-      if (mounted) {
-        setState(() => _notice = (error: true, text: authErrorMessage(error)));
-      }
+      if (mounted) _showError(error);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -213,6 +248,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }) {
     final colors = VnlfColors.of(context);
     final muted = VnlfTypography.body(colors.muted);
+    final providers = ref.watch(authProvidersProvider);
+    final vnlf = _movedToVnlfId || (providers.valueOrNull?.vnlf ?? false);
+    // Until the server answers, the register and reset forms wait rather
+    // than turn into a button under the person's typing.
+    final checking = !vnlf && !providers.hasValue && !providers.hasError;
+    final handoff = !vnlf
+        ? null
+        : switch (_mode) {
+            AuthMode.login => null,
+            AuthMode.register => VnlfIdPage.register,
+            AuthMode.forgot => VnlfIdPage.forgot,
+          };
     final heading = switch (_mode) {
       AuthMode.login =>
         '${vi.miscViews.noiCongDong} ${vi.miscViews.cungXayDung}',
@@ -220,10 +267,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         '${vi.miscViews.batDauCauChuyen} ${vi.miscViews.cuaBan}',
       AuthMode.forgot => '${vi.miscViews.datLai} ${vi.miscViews.matKhau}',
     };
-    final lead = switch (_mode) {
-      AuthMode.login => vi.miscViews.chiaSeDieuBanBiet,
-      AuthMode.register => vi.miscViews.taoUsernameTimCongDong,
-      AuthMode.forgot => vi.miscViews.nhapEmailDeNhanLien,
+    final lead = switch ((_mode, handoff)) {
+      (AuthMode.register, VnlfIdPage()) => format(vi.app.auth.dangKyOVnlfId, {
+        'url': vnlfIdHost,
+      }),
+      (AuthMode.forgot, VnlfIdPage()) => format(
+        vi.app.auth.datLaiMatKhauOVnlfId,
+        {'url': vnlfIdHost},
+      ),
+      (AuthMode.login, _) => vi.miscViews.chiaSeDieuBanBiet,
+      (AuthMode.register, _) => vi.miscViews.taoUsernameTimCongDong,
+      (AuthMode.forgot, _) => vi.miscViews.nhapEmailDeNhanLien,
     };
     final sent = _mode == AuthMode.forgot && _sentTo != null;
     return Padding(
@@ -266,7 +320,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
           if (_mode != AuthMode.forgot)
             _AuthTabs(mode: _mode, onChanged: _switch),
-          if (sent) ..._sentOutcome(context) else ..._form(context),
+          if (handoff != null)
+            ..._vnlfIdHandoff(handoff)
+          else if (sent)
+            ..._sentOutcome(context)
+          else if (checking && _mode != AuthMode.login)
+            const Padding(
+              padding: EdgeInsets.only(top: 28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else
+            ..._form(context),
           if (_mode != AuthMode.forgot)
             Padding(
               padding: const EdgeInsets.only(top: 24),
@@ -280,7 +344,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     color: colors.muted,
                   ),
                   Flexible(
-                    child: Text(vi.miscViews.dangKyMoKhongCan, style: muted),
+                    child: Text(
+                      vnlf
+                          ? vi.app.auth.motTaiKhoanVnlf
+                          : vi.miscViews.dangKyMoKhongCan,
+                      style: muted,
+                    ),
                   ),
                 ],
               ),
@@ -295,6 +364,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final login = _mode == AuthMode.login;
     return [
       if (_notice != null) _AuthAlert(notice: _notice!),
+      if (_confirmVnlfEmail)
+        _AuthLink(
+          label: vi.app.auth.moTrangTaiKhoanVnlf,
+          onPressed: () => _openVnlfId(VnlfIdPage.account),
+        ),
       if (register)
         _AuthField(
           key: const Key('reg-username-field'),
@@ -377,6 +451,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
     ];
   }
+
+  /// VNLF ID on: one button to its page in the browser, in place of the form.
+  List<Widget> _vnlfIdHandoff(VnlfIdPage page) => [
+    if (_notice != null) _AuthAlert(notice: _notice!),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 17),
+        child: _AuthSubmit(
+          label: page == VnlfIdPage.register
+              ? vi.app.auth.taoTaiKhoanVnlf
+              : vi.app.auth.moTrangDatLaiMatKhau,
+          busy: false,
+          onPressed: () => _openVnlfId(page),
+        ),
+      ),
+    ),
+    if (page == VnlfIdPage.forgot)
+      _AuthLink(
+        label: vi.miscViews.quayLaiDangNhap,
+        onPressed: () => _switch(AuthMode.login),
+      ),
+  ];
 
   List<Widget> _sentOutcome(BuildContext context) {
     final colors = VnlfColors.of(context);
@@ -854,26 +951,3 @@ class _AuthAlert extends StatelessWidget {
     );
   }
 }
-
-/// Như website: câu báo lỗi của máy chủ theo mã lỗi; không có phản hồi thì
-/// báo chưa kết nối được máy chủ.
-String authErrorMessage(Object error) => switch (error) {
-  HttpFailure(code: 'INVALID_CREDENTIALS') ||
-  HttpFailure(statusCode: 401) => vi.api.auth.emailHoacMatKhauKhong,
-  HttpFailure(code: 'IDENTITY_TAKEN') ||
-  HttpFailure(statusCode: 409) => vi.api.auth.emailHoacUsernameDaDuoc,
-  HttpFailure(code: 'ACCOUNT_PENDING_DELETION') =>
-    vi.api.auth.taiKhoanDangChoXoa,
-  HttpFailure(code: 'ACCOUNT_RESTRICTED') => vi.api.auth.taiKhoanHienKhongThe,
-  RateLimited() ||
-  HttpFailure(code: 'RATE_LIMITED') ||
-  HttpFailure(statusCode: 429) => vi.api.rateLimit.banThaoTacQuaNhanh,
-  HttpFailure(code: 'RATE_LIMIT_UNAVAILABLE') =>
-    vi.api.rateLimit.dichVuTamThoiChua,
-  HttpFailure(statusCode: 422) => vi.miscViews.kiemTraLaiThongTin,
-  StorageFailure() => vi.app.chuaLuuDuocPhien,
-  HttpFailure(:final statusCode) => format(vi.common.yeuCauThatBai, {
-    'status': statusCode,
-  }),
-  _ => vi.miscViews.chuaKetNoiDuocMayChu,
-};

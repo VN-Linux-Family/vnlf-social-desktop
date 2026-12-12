@@ -236,7 +236,11 @@ final class ApiClient {
               (response.statusCode == 429 ||
                   (response.statusCode >= 500 && response.statusCode <= 599));
           if (!canRetry || !transient || attempt >= 2) {
-            throw HttpFailure(response.statusCode, code: error.code);
+            throw HttpFailure(
+              response.statusCode,
+              code: error.code,
+              message: error.message,
+            );
           }
           await _retryDelay(
             _retryAfter(response.headers['retry-after']) ?? _backoff(attempt),
@@ -263,22 +267,36 @@ final class ApiClient {
     }
   }
 
-  ({String? code, bool? retryable}) _errorEnvelope(String body) {
+  ({String? code, String? message, bool? retryable}) _errorEnvelope(
+    String body,
+  ) {
     try {
       final error = jsonDecode(body);
-      if (error is! Map) return (code: null, retryable: null);
+      if (error is! Map) return (code: null, message: null, retryable: null);
       final code = error['code'];
       final retryable = error['retryable'];
       return (
         code: code is String && RegExp(r'^[A-Z][A-Z0-9_]{0,79}$').hasMatch(code)
             ? code
             : null,
+        message: _errorMessage(error['message']),
         retryable: retryable is bool ? retryable : null,
       );
     } catch (_) {
       // Proxy errors may be HTML. Preserve the HTTP status either way.
-      return (code: null, retryable: null);
+      return (code: null, message: null, retryable: null);
     }
+  }
+
+  /// The server's user-facing sentence: one line of plain text, or nothing.
+  static String? _errorMessage(Object? value) {
+    if (value is! String) return null;
+    final text = value
+        .replaceAll(RegExp(r'[\u0000-\u001f\u007f-\u009f]'), ' ')
+        .replaceAll(RegExp(r' {2,}'), ' ')
+        .trim();
+    if (text.isEmpty) return null;
+    return text.length > 300 ? '${text.substring(0, 300)}…' : text;
   }
 
   Map<String, dynamic>? _decode(String body, {bool allowNull = false}) {

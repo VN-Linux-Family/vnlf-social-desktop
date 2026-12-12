@@ -1,14 +1,19 @@
 import '../features/polls/domain/poll_models.dart';
 
-/// Failures are explicit at repository boundaries and do not expose response bodies.
+/// Failures are explicit at repository boundaries and do not expose response
+/// bodies: an HTTP failure keeps only the server's `code` and its short
+/// user-facing `message`.
 sealed class AppFailure implements Exception {
   const AppFailure();
 }
 
 final class HttpFailure extends AppFailure {
-  const HttpFailure(this.statusCode, {this.code});
+  const HttpFailure(this.statusCode, {this.code, this.message});
   final int statusCode;
   final String? code;
+
+  /// The server's Vietnamese `message`, for codes the app has no copy for.
+  final String? message;
 }
 
 final class RateLimited extends AppFailure {
